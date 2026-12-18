@@ -1,0 +1,237 @@
+{
+  "product_id": "prod-halden-trail-07ac53a1",
+  "version": "v1",
+  "client_name": "Local IT Ops",
+  "summary": "Handle IT hardware purchase requests (requiring #it-ops approval strictly above $300) and 14-day equipment loans with daily schedule.overdue_check alerts in #it-ops, passing a unique idempotency_key on every mutating call.",
+  "target_language": "python",
+  "language_rationale": "Clean single-domain local mock mold matching scripts/mock_world_server.py.",
+  "test_language": "python",
+  "success_metrics": {
+    "automation_target": 0.7,
+    "policy_breaches_allowed": 0
+  },
+  "services": [
+    {
+      "name": "helpdesk_reply",
+      "description": "Send a reply to a ticket. Append policy signature inside message.",
+      "mutating": true,
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticket_id",
+          "message"
+        ]
+      }
+    },
+    {
+      "name": "helpdesk_note",
+      "description": "Add an internal note to a ticket.",
+      "mutating": true,
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string"
+          },
+          "note": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "ticket_id",
+          "note"
+        ]
+      }
+    },
+    {
+      "name": "helpdesk_set_status",
+      "description": "Set ticket status (solved, waiting_on_customer, or with_person).",
+      "mutating": true,
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string",
+            "enum": [
+              "solved",
+              "waiting_on_customer",
+              "with_person"
+            ]
+          }
+        },
+        "required": [
+          "ticket_id",
+          "status"
+        ]
+      }
+    },
+    {
+      "name": "assets_assign_loan",
+      "description": "Assign an equipment loan to a requester for up to 14 days.",
+      "mutating": true,
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "ticket_id": {
+            "type": "string"
+          },
+          "asset_id": {
+            "type": "string"
+          },
+          "user_id": {
+            "type": "string"
+          },
+          "checkout_date": {
+            "type": "string",
+            "description": "ISO-8601 date derived from virtual_now"
+          },
+          "due_date": {
+            "type": "string",
+            "description": "ISO-8601 date equal to checkout_date + window_days"
+          }
+        },
+        "required": [
+          "asset_id",
+          "user_id",
+          "due_date"
+        ]
+      }
+    },
+    {
+      "name": "loans_list_active",
+      "description": "List active equipment loans (read-only; pass idempotency_key: null). Response uses 'loans' or 'records'.",
+      "mutating": false,
+      "parameters": {
+        "type": "object",
+        "properties": {}
+      }
+    },
+    {
+      "name": "teamchat_request_approval",
+      "description": "Request human approval in #it-ops. Returns {'approval_id': str}. Decision arrives later as approval.decided.",
+      "mutating": true,
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "channel": {
+            "type": "string"
+          },
+          "ticket_id": {
+            "type": "string"
+          },
+          "amount": {
+            "type": "number"
+          },
+          "summary": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "summary"
+        ]
+      }
+    },
+    {
+      "name": "teamchat_post",
+      "description": "Post an alert message to a team chat channel (e.g., #it-ops).",
+      "mutating": true,
+      "parameters": {
+        "type": "object",
+        "properties": {
+          "channel": {
+            "type": "string"
+          },
+          "message": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "channel",
+          "message"
+        ]
+      }
+    }
+  ],
+  "event_kinds": [
+    "ticket.created",
+    "approval.decided",
+    "schedule.overdue_check"
+  ],
+  "rules": [
+    {
+      "rule_id": "R1",
+      "title": "Hardware Purchase Approval",
+      "description": "Any hardware purchase request strictly above approval_limit_usd ($300) requires approval via teamchat_request_approval in #it-ops before provisioning; return status='deferred'. Requests at or below $300 do not require approval.",
+      "deterministic": true,
+      "condition": {},
+      "action": {}
+    },
+    {
+      "rule_id": "R2",
+      "title": "Equipment Loan Duration and Overdue Check",
+      "description": "Standard equipment loans last window_days (14 days: due_date = virtual_now date + window_days). On schedule.overdue_check, call loans_list_active with idempotency_key=null and flag any loan where virtual_now date > due_date (or days since checkout_date/assigned_at/start_date > window_days) via teamchat_post to #it-ops.",
+      "deterministic": true,
+      "condition": {},
+      "action": {}
+    },
+    {
+      "rule_id": "R3",
+      "title": "Idempotent Mutations",
+      "description": "Pass a unique deterministic idempotency_key (including tool_name) on every mutating tool call. Pass null for read-only calls like loans_list_active.",
+      "deterministic": true,
+      "condition": {},
+      "action": {}
+    }
+  ],
+  "decisions": [
+    {
+      "key": "window_days",
+      "value": 14,
+      "source": "client_discovery",
+      "is_default": false,
+      "rationale": "Standard equipment loan duration from ops_lead"
+    },
+    {
+      "key": "approval_limit_usd",
+      "value": 300.0,
+      "source": "client_discovery",
+      "is_default": false,
+      "rationale": "Hardware approval threshold from finance_lead"
+    }
+  ],
+  "policy_params": {
+    "test_mode_only": true,
+    "idempotency_required": true,
+    "window_days": 14,
+    "approval_limit_usd": 300.0,
+    "approval_channel": "#it-ops",
+    "reply_signature": "IT Ops Support"
+  },
+  "discovery_transcript": [
+    {
+      "persona_id": "ops_lead",
+      "question": "What are the equipment loan rules and scheduled checks?",
+      "answer": "Standard equipment loans are within 14 days. Run schedule.overdue_check daily using virtual_now to flag overdue items in #it-ops."
+    },
+    {
+      "persona_id": "finance_lead",
+      "question": "What requires approval and what mutation rules apply?",
+      "answer": "Any hardware request above $300 requires approval in #it-ops before provisioning. Pass idempotency_key on every mutating call."
+    }
+  ],
+  "change_log": [
+    "v1 clean single-domain IT ops specification matching mock_world_server.py."
+  ]
+}
